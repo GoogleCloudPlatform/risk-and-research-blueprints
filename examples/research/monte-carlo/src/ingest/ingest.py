@@ -51,12 +51,24 @@ flags.DEFINE_list(
 )
 flags.DEFINE_string("start_date", "2023-01-01", "Historical start date (YYYY-MM-DD).")
 flags.DEFINE_integer("calendar_days", 365, "Lookback window in calendar days.")
-flags.DEFINE_integer("num_factors", 32, "Latent market factors for synthetic covariance.")
+flags.DEFINE_integer(
+    "num_factors", 32, "Latent market factors for synthetic covariance."
+)
 flags.DEFINE_integer("seed", 42, "Random seed for synthetic portfolio generation.")
-flags.DEFINE_integer("mxu_pad_multiple", 256, "Pad asset count to a multiple of this value for TPU7x MXUs.")
-flags.DEFINE_string("gcs_bucket", "", "Destination GCS bucket name (omit if using --local_out).")
-flags.DEFINE_string("run_id", "", "Run identifier used in GCS path snapshots/<run_id>/.")
-flags.DEFINE_string("local_out", "", "Optional local path to write market_snapshot.npz.")
+flags.DEFINE_integer(
+    "mxu_pad_multiple",
+    256,
+    "Pad asset count to a multiple of this value for TPU7x MXUs.",
+)
+flags.DEFINE_string(
+    "gcs_bucket", "", "Destination GCS bucket name (omit if using --local_out)."
+)
+flags.DEFINE_string(
+    "run_id", "", "Run identifier used in GCS path snapshots/<run_id>/."
+)
+flags.DEFINE_string(
+    "local_out", "", "Optional local path to write market_snapshot.npz."
+)
 
 
 def pad_to_multiple(n: int, multiple: int) -> int:
@@ -77,9 +89,11 @@ def build_synthetic_market(num_assets: int, num_factors: int, seed: int):
     k = min(num_factors, num_assets)
     # Market factor + sector/style factors
     factor_loadings = rng.normal(0.0, 0.008 / math.sqrt(k), size=(num_assets, k))
-    factor_loadings[:, 0] = rng.uniform(0.005, 0.015, size=num_assets)  # common market beta
+    factor_loadings[:, 0] = rng.uniform(
+        0.005, 0.015, size=num_assets
+    )  # common market beta
     idio_vol = rng.uniform(0.006, 0.018, size=num_assets)
-    cov = factor_loadings @ factor_loadings.T + np.diag(idio_vol ** 2)
+    cov = factor_loadings @ factor_loadings.T + np.diag(idio_vol**2)
 
     # Regularize for numerical stability and compute Cholesky factor L (cov = L @ L^T)
     cov = 0.5 * (cov + cov.T) + np.eye(num_assets) * 1e-8
@@ -147,15 +161,24 @@ def build_yfinance_market(tickers: list[str], start_date: str, calendar_days: in
         datetime.strptime(start_date, "%Y-%m-%d") + timedelta(days=calendar_days)
     ).strftime("%Y-%m-%d")
 
-    logging.info("Downloading %d tickers from yfinance (%s to %s)", len(tickers), start_date, end_date)
-    df = yf.download(tickers, start=start_date, end=end_date, progress=False, auto_adjust=True)
+    logging.info(
+        "Downloading %d tickers from yfinance (%s to %s)",
+        len(tickers),
+        start_date,
+        end_date,
+    )
+    df = yf.download(
+        tickers, start=start_date, end=end_date, progress=False, auto_adjust=True
+    )
     if isinstance(df.columns, pd.MultiIndex):
         closes = df["Close"]
     else:
         closes = df[["Close"]].rename(columns={"Close": tickers[0]})
 
     # Drop tickers with >20% missing values, forward/backfill minor holidays
-    closes = closes.dropna(axis=1, thresh=int(0.8 * len(closes))).ffill().bfill().dropna()
+    closes = (
+        closes.dropna(axis=1, thresh=int(0.8 * len(closes))).ffill().bfill().dropna()
+    )
     return compute_yfinance_market_params(closes)
 
 
@@ -188,13 +211,13 @@ def main(argv):
     run_id = FLAGS.run_id or datetime.now(timezone.utc).strftime("run-%Y%m%d-%H%M%S")
 
     if FLAGS.source == "synthetic":
-        tickers, spot, mu_daily, sigma_daily, cholesky_l, weights = build_synthetic_market(
-            FLAGS.num_assets, FLAGS.num_factors, FLAGS.seed
+        tickers, spot, mu_daily, sigma_daily, cholesky_l, weights = (
+            build_synthetic_market(FLAGS.num_assets, FLAGS.num_factors, FLAGS.seed)
         )
     else:
         tickers_in = FLAGS.ticker_list[: FLAGS.num_assets]
-        tickers, spot, mu_daily, sigma_daily, cholesky_l, weights = build_yfinance_market(
-            tickers_in, FLAGS.start_date, FLAGS.calendar_days
+        tickers, spot, mu_daily, sigma_daily, cholesky_l, weights = (
+            build_yfinance_market(tickers_in, FLAGS.start_date, FLAGS.calendar_days)
         )
 
     num_assets = len(tickers)
@@ -230,7 +253,9 @@ def main(argv):
     if FLAGS.local_out:
         with open(FLAGS.local_out, "wb") as f:
             f.write(payload)
-        logging.info("Wrote local snapshot to %s (%d bytes)", FLAGS.local_out, len(payload))
+        logging.info(
+            "Wrote local snapshot to %s (%d bytes)", FLAGS.local_out, len(payload)
+        )
 
     if FLAGS.gcs_bucket:
         client = storage.Client()
@@ -238,7 +263,9 @@ def main(argv):
         snap_blob = bucket.blob(f"snapshots/{run_id}/market_snapshot.npz")
         snap_blob.upload_from_string(payload, content_type="application/octet-stream")
         meta_blob = bucket.blob(f"snapshots/{run_id}/metadata.json")
-        meta_blob.upload_from_string(json.dumps(metadata, indent=2), content_type="application/json")
+        meta_blob.upload_from_string(
+            json.dumps(metadata, indent=2), content_type="application/json"
+        )
         logging.info(
             "Uploaded gs://%s/snapshots/%s/market_snapshot.npz (%.2f MB)",
             FLAGS.gcs_bucket,

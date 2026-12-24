@@ -55,12 +55,26 @@ from kernels_fast import (
 
 FLAGS = flags.FLAGS
 
-flags.DEFINE_string("snapshot_uri", "", "GCS URI (gs://...) or local path to market_snapshot.npz.")
-flags.DEFINE_string("output_gcs_prefix", "", "GCS prefix (gs://bucket/results/<run_id>) for Parquet outputs.")
-flags.DEFINE_string("local_out_dir", "", "Optional local directory to save Parquet/JSON outputs.")
-flags.DEFINE_string("bq_table", "", "Optional BigQuery table (project.dataset.table) to append summary row.")
+flags.DEFINE_string(
+    "snapshot_uri", "", "GCS URI (gs://...) or local path to market_snapshot.npz."
+)
+flags.DEFINE_string(
+    "output_gcs_prefix",
+    "",
+    "GCS prefix (gs://bucket/results/<run_id>) for Parquet outputs.",
+)
+flags.DEFINE_string(
+    "local_out_dir", "", "Optional local directory to save Parquet/JSON outputs."
+)
+flags.DEFINE_string(
+    "bq_table",
+    "",
+    "Optional BigQuery table (project.dataset.table) to append summary row.",
+)
 flags.DEFINE_string("run_id", "", "Run identifier.")
-flags.DEFINE_integer("num_paths", 1_000_000, "Total correlated Monte Carlo paths to simulate.")
+flags.DEFINE_integer(
+    "num_paths", 1_000_000, "Total correlated Monte Carlo paths to simulate."
+)
 flags.DEFINE_integer("horizon_days", 252, "Simulation horizon in trading days.")
 flags.DEFINE_integer("chunk_paths", 32768, "Paths per scan chunk per chiplet.")
 flags.DEFINE_integer("step_block", 8, "Number of daily steps fused per MXU GEMM block.")
@@ -125,8 +139,12 @@ flags.DEFINE_enum(
     "the daily kernel keeps threefry2x32. An explicit value applies to either kernel.",
 )
 flags.DEFINE_integer("seed", 0, "Base PRNG seed offset.")
-flags.DEFINE_string("tpu_topology", "2x2x1", "TPU topology label recorded in telemetry.")
-flags.DEFINE_boolean("multihost", False, "Initialize jax.distributed for multi-host JobSets.")
+flags.DEFINE_string(
+    "tpu_topology", "2x2x1", "TPU topology label recorded in telemetry."
+)
+flags.DEFINE_boolean(
+    "multihost", False, "Initialize jax.distributed for multi-host JobSets."
+)
 flags.DEFINE_boolean(
     "compute_aad",
     True,
@@ -158,7 +176,9 @@ def upload_bytes(gcs_prefix: str, filename: str, data: bytes, content_type: str)
     bucket_name, prefix = parse_gcs_uri(gcs_prefix.rstrip("/"))
     blob_path = f"{prefix}/{filename}" if prefix else filename
     client = storage.Client()
-    client.bucket(bucket_name).blob(blob_path).upload_from_string(data, content_type=content_type)
+    client.bucket(bucket_name).blob(blob_path).upload_from_string(
+        data, content_type=content_type
+    )
     return f"gs://{bucket_name}/{blob_path}"
 
 
@@ -207,7 +227,7 @@ def main(argv):
     mu_daily = jnp.asarray(snap["mu_daily"], dtype=jnp.float32)
     sigma_daily = jnp.asarray(snap["sigma_daily"], dtype=jnp.float32)
     # GBM log-return drift per day: (mu - 0.5 * sigma^2)
-    drift_step = mu_daily - 0.5 * (sigma_daily ** 2)
+    drift_step = mu_daily - 0.5 * (sigma_daily**2)
     cholesky_lt = jnp.asarray(snap["cholesky_l"].T, dtype=jnp.float32)
     weights = jnp.asarray(snap["weights"], dtype=jnp.float32)
     initial_value = jnp.dot(spot, weights)
@@ -223,7 +243,9 @@ def main(argv):
     fast_component_fn = None
     if FLAGS.kernel == "fast":
         if FLAGS.daily_sampler != "normal" or FLAGS.daily_optimized:
-            logging.warning("--daily_sampler and --daily_optimized only apply with --kernel=daily; ignored.")
+            logging.warning(
+                "--daily_sampler and --daily_optimized only apply with --kernel=daily; ignored."
+            )
         rng_impl = FLAGS.rng_impl
         if rng_impl == "auto":
             rng_impl = "rbg" if platform == "tpu" else "threefry2x32"
@@ -235,9 +257,14 @@ def main(argv):
         tail_group = DEFAULT_TAIL_GROUP if FLAGS.fast_metrics == "tail" else 0
         if tail_group:
             try:
-                plan_chunks(num_paths, num_devices, FLAGS.chunk_paths, antithetic, tail_group)
+                plan_chunks(
+                    num_paths, num_devices, FLAGS.chunk_paths, antithetic, tail_group
+                )
             except ValueError as e:
-                logging.warning("--fast_metrics=tail not possible (%s); sorting every value instead.", e)
+                logging.warning(
+                    "--fast_metrics=tail not possible (%s); sorting every value instead.",
+                    e,
+                )
                 tail_group = 0
         metrics_mode = "tail" if tail_group else "sort"
         fast_kwargs = dict(
@@ -251,26 +278,40 @@ def main(argv):
             fold_weights=bool(np.all(np.asarray(f_spot) * np.asarray(f_weights) > 0)),
         )
         fast_mc, local_chunk, num_chunks = build_fast_mc_fn(
-            mesh, num_paths, FLAGS.chunk_paths, sorted_tails=bool(tail_group), **fast_kwargs
+            mesh,
+            num_paths,
+            FLAGS.chunk_paths,
+            sorted_tails=bool(tail_group),
+            **fast_kwargs,
         )
         if FLAGS.compute_aad:
-            fast_component_fn = build_fast_component_cvar_fn(mesh, num_paths, FLAGS.chunk_paths, **fast_kwargs)
+            fast_component_fn = build_fast_component_cvar_fn(
+                mesh, num_paths, FLAGS.chunk_paths, **fast_kwargs
+            )
         steps_per_path = 1  # one exact step covers the whole horizon
 
         if tail_group:
+
             def simulate(seed):
-                return fast_mc(jnp.int32(seed), f_spot, f_drift, f_m, f_weights, initial_value)
+                return fast_mc(
+                    jnp.int32(seed), f_spot, f_drift, f_m, f_weights, initial_value
+                )
 
             def compute_metrics(sim_out):
                 # Each chunk kept only its largest losses and each device sorted its own, so VaR /
                 # CVaR are selected across devices without a global sort. The histogram counts
                 # values below each edge.
-                m = risk_metrics_from_sorted_tails(*sim_out, initial_value, num_shards=int(num_devices))
+                m = risk_metrics_from_sorted_tails(
+                    *sim_out, initial_value, num_shards=int(num_devices)
+                )
                 if not bool(m["tail_complete"]):
-                    logging.warning("A chunk held more tail losses than it kept; sorting every value instead.")
+                    logging.warning(
+                        "A chunk held more tail losses than it kept; sorting every value instead."
+                    )
                     m = risk_metrics_with_histogram(sim_out[0], initial_value)
                 return m
         else:
+
             def simulate(seed):
                 return fast_mc(jnp.int32(seed), f_spot, f_drift, f_m, f_weights)
 
@@ -280,14 +321,22 @@ def main(argv):
                 return risk_metrics_with_histogram(sim_out, initial_value)
 
     else:
-        if FLAGS.fast_sampler != "normal" or FLAGS.antithetic or FLAGS.fast_metrics != "tail":
-            logging.warning("--fast_sampler, --antithetic and --fast_metrics only apply with --kernel=fast; ignored.")
+        if (
+            FLAGS.fast_sampler != "normal"
+            or FLAGS.antithetic
+            or FLAGS.fast_metrics != "tail"
+        ):
+            logging.warning(
+                "--fast_sampler, --antithetic and --fast_metrics only apply with --kernel=fast; ignored."
+            )
         daily_rng = None if FLAGS.rng_impl == "auto" else FLAGS.rng_impl
         rng_impl = daily_rng or "threefry2x32"
         sampler = FLAGS.daily_sampler
         daily_lt = cholesky_lt
         if sampler != "normal":
-            daily_lt = jnp.asarray(mix_matrix(np.asarray(snap["cholesky_l"]).T, sampler), dtype=jnp.float32)
+            daily_lt = jnp.asarray(
+                mix_matrix(np.asarray(snap["cholesky_l"]).T, sampler), dtype=jnp.float32
+            )
         run_mc, local_chunk, num_chunks = build_sharded_mc_fn(
             mesh=mesh,
             num_paths=num_paths,
@@ -347,12 +396,20 @@ def main(argv):
         # Component CVaR 99 on the same paths as the timed run: per-asset loss averaged over the
         # paths at or beyond VaR 99. Equals weight * dCVaR/dweight; needs no differentiation.
         comp_args = (f_spot, f_drift, f_m, f_weights, initial_value)
-        jax.block_until_ready(fast_component_fn(jnp.int32(FLAGS.seed + 10000), *comp_args, warmup_metrics["var_99"]))
+        jax.block_until_ready(
+            fast_component_fn(
+                jnp.int32(FLAGS.seed + 10000), *comp_args, warmup_metrics["var_99"]
+            )
+        )
         t_aad = time.perf_counter()
-        tail_count, comp_sum = fast_component_fn(jnp.int32(FLAGS.seed), *comp_args, metrics["var_99"])
+        tail_count, comp_sum = fast_component_fn(
+            jnp.int32(FLAGS.seed), *comp_args, metrics["var_99"]
+        )
         jax.block_until_ready(comp_sum)
         aad_sec = time.perf_counter() - t_aad
-        aad_component_cvar = (np.asarray(comp_sum, dtype=np.float64) / max(int(tail_count), 1))[:num_assets]
+        aad_component_cvar = (
+            np.asarray(comp_sum, dtype=np.float64) / max(int(tail_count), 1)
+        )[:num_assets]
     elif FLAGS.compute_aad and proc_idx == 0:
         aad_fn = build_aad_component_cvar_fn(
             horizon_days=FLAGS.horizon_days,
@@ -431,7 +488,9 @@ def main(argv):
             os.makedirs(FLAGS.local_out_dir, exist_ok=True)
             with open(os.path.join(FLAGS.local_out_dir, "summary.parquet"), "wb") as f:
                 f.write(summary_parquet)
-            with open(os.path.join(FLAGS.local_out_dir, "histogram.parquet"), "wb") as f:
+            with open(
+                os.path.join(FLAGS.local_out_dir, "histogram.parquet"), "wb"
+            ) as f:
                 f.write(hist_parquet)
             with open(os.path.join(FLAGS.local_out_dir, "summary.json"), "w") as f:
                 json.dump(summary, f, indent=2)
@@ -475,15 +534,23 @@ def main(argv):
                 columns = {f.name for f in bq_client.get_table(FLAGS.bq_table).schema}
                 dropped = sorted(set(row) - columns)
                 if dropped:
-                    logging.warning("BigQuery table has no column for %s; not stored there.", dropped)
+                    logging.warning(
+                        "BigQuery table has no column for %s; not stored there.",
+                        dropped,
+                    )
                     row = {k: v for k, v in row.items() if k in columns}
             except Exception as e:  # pylint: disable=broad-except
-                logging.warning("Could not read the BigQuery table schema (%s); sending all fields.", e)
+                logging.warning(
+                    "Could not read the BigQuery table schema (%s); sending all fields.",
+                    e,
+                )
             errors = bq_client.insert_rows_json(FLAGS.bq_table, [row])
             if errors:
                 logging.error("BigQuery insert errors: %s", errors)
             else:
-                logging.info("Inserted summary row into BigQuery table %s", FLAGS.bq_table)
+                logging.info(
+                    "Inserted summary row into BigQuery table %s", FLAGS.bq_table
+                )
 
         print(json.dumps(summary, indent=2))
 

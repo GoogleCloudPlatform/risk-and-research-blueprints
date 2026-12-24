@@ -29,12 +29,10 @@ Key TPU v7x optimizations:
 
 from functools import partial
 import inspect
-import math
 
 import jax
 import jax.numpy as jnp
 from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
-import numpy as np
 
 try:
     from jax import shard_map
@@ -81,7 +79,9 @@ def _simulate_single_chunk(
             return jax.random.normal(step_key, shape=shape, dtype=jnp.float32)
         if sampler == "popcount8_mix":
             u = jax.random.bits(step_key, shape, dtype=jnp.uint8)
-            return (jax.lax.population_count(u).astype(jnp.int8) - jnp.int8(4)).astype(jnp.float32)
+            return (jax.lax.population_count(u).astype(jnp.int8) - jnp.int8(4)).astype(
+                jnp.float32
+            )
         raise ValueError(f"Unsupported daily sampler: {sampler}")
 
     def _run_block(log_ret: jax.Array, block_idx: jax.Array, n_steps: int):
@@ -110,6 +110,7 @@ def _simulate_single_chunk(
     log_ret_init = jnp.zeros((local_chunk_paths, n_pad), dtype=jnp.float32)
 
     if num_full_blocks > 0:
+
         def scan_body(carry, block_idx):
             return _run_block(carry, block_idx, step_block), None
 
@@ -177,7 +178,11 @@ def build_sharded_mc_fn(
     )
     def _sharded_body(shard_ids, spot, drift_step, cholesky_lt, weights):
         shard_id = shard_ids[0]
-        root_key = jax.random.PRNGKey(0) if rng_impl is None else jax.random.key(0, impl=rng_impl)
+        root_key = (
+            jax.random.PRNGKey(0)
+            if rng_impl is None
+            else jax.random.key(0, impl=rng_impl)
+        )
         base_key = jax.random.fold_in(root_key, shard_id)
 
         def chunk_body(_, chunk_idx):
@@ -259,7 +264,13 @@ def build_aad_component_cvar_fn(
     """Builds a reverse-mode AAD function computing d(CVaR_99)/d(weights) on TPU."""
 
     @jax.jit
-    def cvar_and_grad(seed: int, spot: jax.Array, drift_step: jax.Array, cholesky_lt: jax.Array, weights: jax.Array):
+    def cvar_and_grad(
+        seed: int,
+        spot: jax.Array,
+        drift_step: jax.Array,
+        cholesky_lt: jax.Array,
+        weights: jax.Array,
+    ):
         key = jax.random.PRNGKey(seed)
 
         def loss_cvar99(w):
@@ -278,7 +289,9 @@ def build_aad_component_cvar_fn(
             losses = v0 - vt
             q99 = jax.lax.stop_gradient(jnp.quantile(losses, 0.99))
             mask = losses >= q99
-            return jnp.sum(jnp.where(mask, losses, 0.0)) / jnp.maximum(jnp.sum(mask), 1.0)
+            return jnp.sum(jnp.where(mask, losses, 0.0)) / jnp.maximum(
+                jnp.sum(mask), 1.0
+            )
 
         cvar_val, grad_w = jax.value_and_grad(loss_cvar99)(weights)
         component_cvar = weights * grad_w

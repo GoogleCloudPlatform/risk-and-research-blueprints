@@ -1,0 +1,5 @@
+absl-py==2.5.1
+google-cloud-bigquery==3.47.2
+google-cloud-storage==3.18.1
+numpy==2.5.5
+pyarrow==26.0.1

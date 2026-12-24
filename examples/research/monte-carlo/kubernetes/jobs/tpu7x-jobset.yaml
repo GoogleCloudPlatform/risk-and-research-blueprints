@@ -1,0 +1,79 @@
+# Copyright 2024 Google LLC
+# Stage 2 (Multi-Host): Correlated Monte Carlo Engine on Multi-Host TPU v7x Slice (2x2x2 = 2 hosts / 8 chips / 16 chiplets)
+# Requires JobSet controller installed on the cluster and a matching 2x2x2 TPU7x node pool + ResourceFlavor.
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  generateName: mc-tpu7x-multihost-
+  namespace: team-b
+  labels:
+    kueue.x-k8s.io/queue-name: lq-tpu7x
+spec:
+  suspend: true
+  failurePolicy:
+    maxRestarts: 2
+  replicatedJobs:
+  - name: workers
+    replicas: 1
+    template:
+      spec:
+        parallelism: 2
+        completions: 2
+        backoffLimit: 0
+        completionMode: Indexed
+        template:
+          metadata:
+            labels:
+              app: mc-tpu7x-multihost
+          spec:
+            restartPolicy: Never
+            serviceAccountName: default
+            nodeSelector:
+              cloud.google.com/gke-tpu-accelerator: tpu7x
+              cloud.google.com/gke-tpu-topology: 2x2x2
+            tolerations:
+            - key: google.com/tpu
+              operator: Exists
+              effect: NoSchedule
+            containers:
+            - name: mc-tpu
+              image: "${TPU_IMAGE}"
+              ports:
+              - containerPort: 8431
+                name: tpu-metrics
+              - containerPort: 8476
+                name: jax-coord
+              env:
+              - name: JAX_COORDINATOR_PORT
+                value: "8476"
+              - name: JOB_COMPLETION_INDEX
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.annotations['batch.kubernetes.io/job-completion-index']
+              args:
+              - "--snapshot_uri=gs://${GCS_BUCKET}/snapshots/${RUN_ID}/market_snapshot.npz"
+              - "--output_gcs_prefix=gs://${GCS_BUCKET}/results/${RUN_ID}"
+              - "--bq_table=${BQ_TABLE}"
+              - "--run_id=${RUN_ID}"
+              - "--num_paths=${NUM_PATHS:-10000000}"
+              - "--horizon_days=${HORIZON_DAYS:-252}"
+              - "--chunk_paths=${CHUNK_PATHS:-131072}"
+              - "--matmul_precision=${MATMUL_PRECISION:-bf16}"
+              - "--kernel=${KERNEL:-daily}"
+              - "--fast_sampler=${FAST_SAMPLER:-normal}"
+              - "--rng_impl=${RNG_IMPL:-auto}"
+              - "--antithetic=${ANTITHETIC:-false}"
+              - "--fast_metrics=${FAST_METRICS:-tail}"
+              - "--daily_sampler=${DAILY_SAMPLER:-normal}"
+              - "--daily_optimized=${DAILY_OPTIMIZED:-false}"
+              - "--tpu_topology=2x2x2"
+              - "--multihost=true"
+              resources:
+                requests:
+                  google.com/tpu: "4"
+                  cpu: "32"
+                  memory: "128Gi"
+                limits:
+                  google.com/tpu: "4"
+                  cpu: "128"
+                  memory: "512Gi"

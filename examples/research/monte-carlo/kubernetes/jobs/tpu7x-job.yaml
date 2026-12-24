@@ -1,0 +1,59 @@
+# Copyright 2024 Google LLC
+# Stage 2: High-Throughput Correlated Monte Carlo Engine on Single-Host TPU v7x (2x2x1 = 4 chips / 8 chiplets)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: mc-tpu7x-
+  namespace: team-b
+  labels:
+    kueue.x-k8s.io/queue-name: lq-tpu7x
+spec:
+  suspend: true
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: mc-tpu7x
+    spec:
+      restartPolicy: Never
+      serviceAccountName: default
+      nodeSelector:
+        cloud.google.com/gke-tpu-accelerator: tpu7x
+        cloud.google.com/gke-tpu-topology: 1x1x1
+      tolerations:
+      - key: google.com/tpu
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: mc-tpu
+        image: "${TPU_IMAGE}"
+        ports:
+        - containerPort: 8431
+          name: tpu-metrics
+        args:
+        - "--snapshot_uri=gs://${GCS_BUCKET}/snapshots/${RUN_ID}/market_snapshot.npz"
+        - "--output_gcs_prefix=gs://${GCS_BUCKET}/results/${RUN_ID}"
+        - "--bq_table=${BQ_TABLE}"
+        - "--run_id=${RUN_ID}"
+        - "--num_paths=${NUM_PATHS:-1000000}"
+        - "--horizon_days=${HORIZON_DAYS:-252}"
+        - "--chunk_paths=${CHUNK_PATHS:-65536}"
+        - "--matmul_precision=${MATMUL_PRECISION:-bf16}"
+        - "--kernel=${KERNEL:-daily}"
+        - "--fast_sampler=${FAST_SAMPLER:-normal}"
+        - "--rng_impl=${RNG_IMPL:-auto}"
+        - "--antithetic=${ANTITHETIC:-false}"
+        - "--fast_metrics=${FAST_METRICS:-tail}"
+        - "--daily_sampler=${DAILY_SAMPLER:-normal}"
+        - "--daily_optimized=${DAILY_OPTIMIZED:-false}"
+        - "--tpu_topology=1x1x1"
+        - "--compute_aad=${COMPUTE_AAD:-true}"
+        resources:
+          requests:
+            google.com/tpu: "1"
+            cpu: "16"
+            memory: "64Gi"
+          limits:
+            google.com/tpu: "1"
+            cpu: "48"
+            memory: "192Gi"

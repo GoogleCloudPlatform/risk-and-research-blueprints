@@ -36,14 +36,14 @@ resource "random_shuffle" "zone" {
 
 # Create Lustre instance
 resource "google_lustre_instance" "lustre" {
-  provider            = google-beta
-  project             = var.project_id
-  instance_id         = var.instance_id != null ? var.instance_id : "lustre-${var.location}"
-  location            = var.location
-  filesystem          = var.filesystem
-  capacity_gib        = var.capacity_gib
-  network             = var.network
-  gke_support_enabled = var.gke_support_enabled
+  provider                    = google-beta
+  project                     = var.project_id
+  instance_id                 = var.instance_id != null ? var.instance_id : "lustre-${var.location}"
+  location                    = var.location
+  filesystem                  = var.filesystem
+  capacity_gib                = var.capacity_gib
+  network                     = var.network
+  gke_support_enabled         = var.gke_support_enabled
   per_unit_storage_throughput = var.per_unit_storage_throughput
 
   timeouts {

@@ -132,13 +132,13 @@ module "parallelstore" {
 module "lustre" {
   for_each = var.storage_type == "LUSTRE" ? local.storage_locations_map : {}
 
-  source              = "../../../terraform/modules/lustre"
-  project_id          = data.google_project.environment.project_id
-  location            = each.value
-  network             = google_compute_network.research-vpc.id
-  capacity_gib        = var.storage_capacity_gib
-  filesystem          = var.lustre_filesystem
-  gke_support_enabled = var.lustre_gke_support_enabled
+  source                      = "../../../terraform/modules/lustre"
+  project_id                  = data.google_project.environment.project_id
+  location                    = each.value
+  network                     = google_compute_network.research-vpc.id
+  capacity_gib                = var.storage_capacity_gib
+  filesystem                  = var.lustre_filesystem
+  gke_support_enabled         = var.lustre_gke_support_enabled
   per_unit_storage_throughput = var.lustre_per_unit_storage_throughput
 
 

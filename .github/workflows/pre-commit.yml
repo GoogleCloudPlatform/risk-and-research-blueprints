@@ -22,7 +22,7 @@ jobs:
     - name: Setup Go
       uses: actions/setup-go@v5
       with:
-        go-version: '^1.24'
+        go-version: '1.24'
     - name: Install protoc-gen-go
       run:  go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.33.0
     - name: Install protoc-gen-go-grpc

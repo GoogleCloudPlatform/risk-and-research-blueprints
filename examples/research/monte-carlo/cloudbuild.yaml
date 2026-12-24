@@ -12,52 +12,49 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-steps:
-- id: 'terraform init'
-  name: 'hashicorp/terraform:latest'
-  entrypoint: 'sh'
-  args:
-  - '-c'
-  - |
-      echo ""
-      echo "*************** TERRAFORM INIT ******************"
-      echo "******* At environment: $PROJECT_ID ********"
-      echo "*************************************************"
-      terraform init || exit 1
-- id: 'terraform plan'
-  name: 'hashicorp/terraform:latest'
-  entrypoint: 'sh'
-  args:
-  - '-c'
-  - |
-      echo ""
-      echo "*************** TERRAFORM PLAN ******************"
-      echo "******* At environment: $PROJECT_ID ********"
-      echo "*************************************************"
-      terraform plan -out=plan.tfplan -var="project_id=$PROJECT_ID" || exit 1
-- id: 'terraform apply'
-  name: 'hashicorp/terraform:latest'
-  entrypoint: 'sh'
-  args:
-  - '-c'
-  - |
-      echo ""
-      echo "*************** TERRAFORM PLAN ******************"
-      echo "******* At environment: $PROJECT_ID ********"
-      echo "*************************************************"
-      terraform apply plan.tfplan|| exit 1
-- name: 'gcr.io/cloud-builders/gcloud'
-  args: ['container', 'clusters', 'get-credentials', '${_CLUSTER_NAME}', '--region=${_CLUSTER_REGION}', '--project=${PROJECT_ID}'] # Authenticate with GKE
-- name: 'gcr.io/cloud-builders/kubectl'
-  id: 'Apply Kueue Config'
-  entrypoint: 'kubectl'
-  args:
-  - 'apply'
-  - '-k'
-  - 'kubernetes'
-  - '--server-side'
+# Copyright 2024 Google LLC
+# Builds the three containers: Stage 1 (CPU mc-ingest), Stage 2 on TPU (mc-tpu)
+# and Stage 2 on NVIDIA GPUs (mc-gpu). The three builds run in parallel.
 substitutions:
-      _CLUSTER_NAME: "gke-risk-research" # default value
-      _CLUSTER_REGION: "us-central1" # default value
-# options:
-#       logging: CLOUD_LOGGING_ONLY
+  _REGION: us
+  _REPO: mc-tpu7x-images
+  _TAG: latest
+
+steps:
+- name: 'gcr.io/cloud-builders/docker'
+  id: build-ingest
+  waitFor: ['-']
+  args:
+  - 'build'
+  - '-t'
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-ingest:${_TAG}'
+  - 'src/ingest'
+
+- name: 'gcr.io/cloud-builders/docker'
+  id: build-tpu-mc
+  waitFor: ['-']
+  args:
+  - 'build'
+  - '-t'
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-tpu:${_TAG}'
+  - 'src/tpu_mc'
+
+- name: 'gcr.io/cloud-builders/docker'
+  id: build-gpu-mc
+  waitFor: ['-']
+  args:
+  - 'build'
+  - '-f'
+  - 'src/tpu_mc/Dockerfile.gpu'
+  - '-t'
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-gpu:${_TAG}'
+  - 'src/tpu_mc'
+
+images:
+- '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-ingest:${_TAG}'
+- '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-tpu:${_TAG}'
+- '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/mc-gpu:${_TAG}'
+
+timeout: 2400s
+options:
+  machineType: 'E2_HIGHCPU_8'

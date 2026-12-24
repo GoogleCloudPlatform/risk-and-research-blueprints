@@ -1,0 +1,14 @@
+# Copyright 2024 Google LLC
+# JAX CUDA 13 GPU image for running the identical Monte Carlo kernels on NVIDIA GPUs
+# (A100, H100, H200, RTX PRO 6000, B200)
+FROM python:3.13-slim
+
+ENV PATH="/usr/local/nvidia/bin:${PATH}"
+ENV LD_LIBRARY_PATH="/usr/local/nvidia/lib64:/usr/local/nvidia/lib"
+WORKDIR /app
+COPY requirements.txt /app/
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir "jax[cuda13]==0.12.1" -r requirements.txt
+
+COPY kernels.py kernels_fast.py mc_tpu.py /app/
+ENTRYPOINT ["python3", "/app/mc_tpu.py"]

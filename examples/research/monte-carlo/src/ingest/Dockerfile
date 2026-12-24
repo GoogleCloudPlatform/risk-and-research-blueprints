@@ -12,6 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-spec:
-  requirements:
-    services: [storage.googleapis.com]
+# Copyright 2024 Google LLC
+FROM python:3.13-slim
+
+WORKDIR /app
+COPY requirements.txt /app/
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY ingest.py /app/
+ENTRYPOINT ["python3", "/app/ingest.py"]

@@ -12,54 +12,127 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# [START gke_batch_kueue_intro_flavors]
-apiVersion: kueue.x-k8s.io/v1beta1
+#-----------------------------------------------------
+# ResourceFlavors: Decoupled CPU Spot vs. TPU v7x Flex
+#-----------------------------------------------------
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata:
-  name: default-flavor # This ResourceFlavor will be used for all the resources
-# [END gke_batch_kueue_intro_flavors/v
-
+  name: cpu-spot-flavor
+spec:
+  nodeLabels:
+    cloud.google.com/compute-class: spot-capacity
 ---
-
-# [START gke_batch_kueue_intro_cq]
-apiVersion: kueue.x-k8s.io/v1beta1
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: tpu7x-flex-flavor
+spec:
+  nodeLabels:
+    cloud.google.com/gke-tpu-accelerator: tpu7x
+    cloud.google.com/gke-tpu-topology: 1x1x1
+  tolerations:
+  - key: google.com/tpu
+    operator: Exists
+    effect: NoSchedule
+---
+#-----------------------------------------------------
+# DWS Flex-start ProvisioningRequest AdmissionCheck
+#-----------------------------------------------------
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ProvisioningRequestConfig
+metadata:
+  name: dws-flex-config
+spec:
+  provisioningClassName: queued-provisioning.gke.io
+  managedResources:
+  - google.com/tpu
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: dws-flex-admission-check
+spec:
+  controllerName: kueue.x-k8s.io/provisioning-request
+  parameters:
+    apiGroup: kueue.x-k8s.io
+    kind: ProvisioningRequestConfig
+    name: dws-flex-config
+---
+#-----------------------------------------------------
+# ClusterQueues: Separate CPU Ingestion & TPU v7x Compute
+#-----------------------------------------------------
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata:
-  name: cluster-queue
+  name: cpu-cluster-queue
 spec:
-  namespaceSelector: {} # Available to all namespaces
-  queueingStrategy: BestEffortFIFO # Default queueing strategy
+  namespaceSelector: {}
+  queueingStrategy: BestEffortFIFO
   resourceGroups:
-  - coveredResources: ["cpu", "memory", "nvidia.com/gpu", "ephemeral-storage"]
+  - coveredResources: ["cpu", "memory", "ephemeral-storage"]
     flavors:
-    - name: "default-flavor"
+    - name: cpu-spot-flavor
       resources:
-      - name: "cpu"
-        nominalQuota: 100000
-      - name: "memory"
-        nominalQuota: 10000Gi
-      - name: "nvidia.com/gpu"
-        nominalQuota: 1000
-      - name: "ephemeral-storage"
-        nominalQuota: 1000Gi
-# [END gke_batch_kueue_intro_cq]
-
+      - name: cpu
+        nominalQuota: 64
+      - name: memory
+        nominalQuota: 256Gi
+      - name: ephemeral-storage
+        nominalQuota: 500Gi
 ---
-
-# [START gke_batch_kueue_intro_lq]
-apiVersion: kueue.x-k8s.io/v1beta1
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: tpu7x-cluster-queue
+spec:
+  namespaceSelector: {}
+  queueingStrategy: BestEffortFIFO
+  resourceGroups:
+  - coveredResources: ["google.com/tpu", "cpu", "memory", "ephemeral-storage"]
+    flavors:
+    - name: tpu7x-flex-flavor
+      resources:
+      - name: google.com/tpu
+        nominalQuota: 16
+      - name: cpu
+        nominalQuota: 896
+      - name: memory
+        nominalQuota: 3840Gi
+      - name: ephemeral-storage
+        nominalQuota: 800Gi
+---
+#-----------------------------------------------------
+# LocalQueues (team-a & team-b)
+#-----------------------------------------------------
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
-  namespace: team-a # LocalQueue under team-a namespace
-  name: team-a
+  namespace: team-a
+  name: lq-cpu-ingest
 spec:
-  clusterQueue: cluster-queue # Point to the ClusterQueue
+  clusterQueue: cpu-cluster-queue
 ---
-apiVersion: kueue.x-k8s.io/v1beta1
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
-  namespace: team-b # LocalQueue under team-b namespace
-  name: lq-team-b
+  namespace: team-a
+  name: lq-tpu7x
 spec:
-  clusterQueue: cluster-queue # Point to the ClusterQueue
-# [END gke_batch_kueue_intro_lq]
+  clusterQueue: tpu7x-cluster-queue
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  namespace: team-b
+  name: lq-cpu-ingest
+spec:
+  clusterQueue: cpu-cluster-queue
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  namespace: team-b
+  name: lq-tpu7x
+spec:
+  clusterQueue: tpu7x-cluster-queue
